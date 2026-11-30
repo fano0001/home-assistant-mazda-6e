@@ -7,6 +7,7 @@
     },
     "error": {
       "device_login_failed": "Geräte-Anmeldung fehlgeschlagen",
+      "interval_whole_minutes": "Gib eine ganze Anzahl von Minuten ein.",
       "invalid_control_pin": "Der Kontroll-Passcode muss aus sechs Ziffern bestehen",
       "login_failed": "Anmeldung fehlgeschlagen",
       "verification_failed": "Falscher Code"
@@ -24,11 +25,13 @@
         "data": {
           "control_pin": "Steuercode",
           "email": "Email",
+          "full_refresh_interval": "Intervall für vollständige Aktualisierung",
           "password": "Passwort",
           "region": "Region"
         },
         "data_description": {
-          "control_pin": "Der sechsstellige Code für die Fahrzeugsteuerung über die Cloud."
+          "control_pin": "Der sechsstellige Code für die Fahrzeugsteuerung über die Cloud.",
+          "full_refresh_interval": "Minuten zwischen vollständigen Cloud-Aktualisierungen. Häufigere Aktualisierungen erhöhen die Anzahl der Anfragen an Mazda."
         },
         "description": "Gib deine Mazda-Zugangsdaten und den Kontroll-Passcode ein.",
         "title": "Cloud-Steuerung konfigurieren"

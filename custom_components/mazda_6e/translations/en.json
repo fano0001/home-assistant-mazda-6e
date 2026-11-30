@@ -7,6 +7,7 @@
     },
     "error": {
       "device_login_failed": "Device login failed",
+      "interval_whole_minutes": "Enter a whole number of minutes.",
       "invalid_control_pin": "The control passcode must contain six digits",
       "login_failed": "Login failed",
       "verification_failed": "Bad verification code"
@@ -24,11 +25,13 @@
         "data": {
           "control_pin": "Control passcode",
           "email": "Email",
+          "full_refresh_interval": "Full refresh interval",
           "password": "Password",
           "region": "Region"
         },
         "data_description": {
-          "control_pin": "The six-digit passcode used for cloud vehicle controls."
+          "control_pin": "The six-digit passcode used for cloud vehicle controls.",
+          "full_refresh_interval": "Minutes between full cloud refreshes. More frequent refreshes increase requests to Mazda."
         },
         "description": "Enter your Mazda credentials and cloud-control passcode.",
         "title": "Configure cloud controls"

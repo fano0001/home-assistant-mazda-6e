@@ -44,8 +44,12 @@ STEP3_SCHEMA = vol.Schema({
     vol.Required("verification_code"): str
 })
 
+FULL_REFRESH_INTERVAL_SELECTOR = NumberSelector(NumberSelectorConfig(
+    min=1, max=60, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement="min",
+))
 
-def reconfigure_schema(region):
+
+def reconfigure_schema(region, full_refresh_interval):
     return vol.Schema({
         vol.Required(CONF_EMAIL): str,
         vol.Required(CONF_PASSWORD): str,
@@ -61,6 +65,9 @@ def reconfigure_schema(region):
         vol.Required(CONF_CONTROL_PIN): TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
+        vol.Required(
+            CONF_FULL_REFRESH_INTERVAL, default=full_refresh_interval,
+        ): FULL_REFRESH_INTERVAL_SELECTOR,
     })
 
 
@@ -83,6 +90,7 @@ class Mazda6eConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self.control_private_key = None
         self.control_pin = None
         self.region = None
+        self.full_refresh_interval = None
 
     # ------------------------------------------------------------------
     # STEP 0: Start reauthentication
@@ -123,13 +131,25 @@ class Mazda6eConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
             self.deviceid = self.reconfigure_entry.data.get("deviceid") or str(uuid.uuid4())
             self.region = self.reconfigure_entry.data.get(CONF_REGION, REGION_EUROPE)
+            self.full_refresh_interval = self.reconfigure_entry.options.get(
+                CONF_FULL_REFRESH_INTERVAL, UPDATE_INTERVAL // 60,
+            )
 
         if user_input is None:
             return self.async_show_form(
                 step_id="reconfigure",
-                data_schema=reconfigure_schema(self.region)
+                data_schema=reconfigure_schema(self.region, self.full_refresh_interval)
             )
 
+        self.region = user_input[CONF_REGION]
+        interval = float(user_input[CONF_FULL_REFRESH_INTERVAL])
+        if not interval.is_integer():
+            return self.async_show_form(
+                step_id="reconfigure",
+                data_schema=reconfigure_schema(self.region, self.full_refresh_interval),
+                errors={"base": "interval_whole_minutes"},
+            )
+        self.full_refresh_interval = int(interval)
         return await self.async_step_user(user_input)
 
     # ------------------------------------------------------------------
@@ -143,7 +163,7 @@ class Mazda6eConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         step_id = "reconfigure" if self.reconfigure_entry else (
             "reauth_confirm" if self.reauth_entry else "user"
         )
-        data_schema = reconfigure_schema(self.region) if self.reconfigure_entry else (
+        data_schema = reconfigure_schema(self.region, self.full_refresh_interval) if self.reconfigure_entry else (
             REAUTH_SCHEMA if self.reauth_entry else STEP1_SCHEMA
         )
         if self.deviceid is None:
@@ -252,18 +272,26 @@ class Mazda6eConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def _handle_existing_entry_success(self):
         """Update and reload an existing config entry."""
         entry = self.reconfigure_entry or self.reauth_entry
-        self.hass.config_entries.async_update_entry(
-            entry,
-            data={
-                "token": self.token,
-                "refresh": self.api.refresh,
-                "email_enc": self.email_enc,
-                "deviceid": self.deviceid,
-                "control_private_key": self.control_private_key,
-                CONF_CONTROL_PIN: self.control_pin,
-                CONF_REGION: self.region
-            },
-        )
+        data = {
+            "token": self.token,
+            "refresh": self.api.refresh,
+            "email_enc": self.email_enc,
+            "deviceid": self.deviceid,
+            "control_private_key": self.control_private_key,
+            CONF_CONTROL_PIN: self.control_pin,
+            CONF_REGION: self.region
+        }
+        if self.reconfigure_entry:
+            self.hass.config_entries.async_update_entry(
+                entry,
+                data=data,
+                options={
+                    **entry.options,
+                    CONF_FULL_REFRESH_INTERVAL: self.full_refresh_interval,
+                },
+            )
+        else:
+            self.hass.config_entries.async_update_entry(entry, data=data)
         self.hass.async_create_task(
             self.hass.config_entries.async_reload(entry.entry_id)
         )
@@ -290,8 +318,6 @@ class Mazda6eOptionsFlow(config_entries.OptionsFlowWithReload):
             vol.Required(
                 CONF_FULL_REFRESH_INTERVAL,
                 default=self.config_entry.options.get(CONF_FULL_REFRESH_INTERVAL, UPDATE_INTERVAL // 60),
-            ): NumberSelector(NumberSelectorConfig(
-                min=1, max=60, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement="min",
-            )),
+            ): FULL_REFRESH_INTERVAL_SELECTOR,
         })
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

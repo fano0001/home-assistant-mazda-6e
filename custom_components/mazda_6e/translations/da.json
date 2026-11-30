@@ -7,6 +7,7 @@
     },
     "error": {
       "device_login_failed": "Login på enhed mislykkedes",
+      "interval_whole_minutes": "Indtast et helt antal minutter.",
       "invalid_control_pin": "Kontrolkoden skal bestå af seks cifre",
       "login_failed": "Login mislykkedes",
       "verification_failed": "Ugyldig bekræftelseskode"
@@ -24,11 +25,13 @@
         "data": {
           "control_pin": "Kontrolkode",
           "email": "E-mail",
+          "full_refresh_interval": "Interval for fuld opdatering",
           "password": "Adgangskode",
           "region": "Region"
         },
         "data_description": {
-          "control_pin": "Den sekscifrede kode til fjernstyring af bilen via cloud."
+          "control_pin": "Den sekscifrede kode til fjernstyring af bilen via cloud.",
+          "full_refresh_interval": "Minutter mellem fulde cloudopdateringer. Hyppigere opdateringer giver flere forespørgsler til Mazda."
         },
         "description": "Indtast oplysningerne til din Mazda-konto og kontrolkoden til cloudstyring.",
         "title": "Konfigurer cloudstyring"

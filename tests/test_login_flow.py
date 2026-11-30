@@ -154,23 +154,83 @@ def test_reconfigure_adds_control_pin_and_key(module):
     mod, api = module
     async def run():
         flow = new_flow(mod)
-        entry = SimpleNamespace(data={"deviceid": "existing-device"}, entry_id="entry")
+        entry = SimpleNamespace(data={"deviceid": "existing-device"}, options={}, entry_id="entry")
         flow.context = {"entry_id": "entry"}
         flow.hass.config_entries.async_get_entry = Mock(return_value=entry)
-        assert (await flow.async_step_reconfigure())["step_id"] == "reconfigure"
-        invalid = await flow.async_step_reconfigure({
+        form = await flow.async_step_reconfigure()
+        assert form["step_id"] == "reconfigure"
+        user_input = form["data_schema"]({
             "email": "test@example.invalid", "password": "secret", "control_pin": "123",
         })
+        assert user_input["region"] == "europe"
+        assert user_input["full_refresh_interval"] == 15
+        invalid = await flow.async_step_reconfigure(user_input)
         assert invalid["errors"] == {"control_pin": "invalid_control_pin"}
         api.login_email_password.return_value["emailVerify"] = False
-        result = await flow.async_step_reconfigure({
+        result = await flow.async_step_reconfigure(form["data_schema"]({
             "email": "test@example.invalid", "password": "secret", "control_pin": "123456",
-        })
+        }))
         assert result["reason"] == "reconfigure_successful"
         data = flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]
         assert data["control_pin"] == "123456"
         assert data["control_private_key"]
         assert data["deviceid"] == "existing-device"
+        assert flow.hass.config_entries.async_update_entry.call_args.kwargs["options"] == {
+            "full_refresh_interval": 15,
+        }
+    asyncio.run(run())
+
+
+def test_reconfigure_retains_and_updates_region_and_interval_after_verification(module):
+    mod, api = module
+
+    async def run():
+        flow = new_flow(mod)
+        entry = SimpleNamespace(
+            data={"deviceid": "existing-device", "region": "asia"},
+            options={"full_refresh_interval": 5, "other_option": "keep"},
+            entry_id="entry",
+        )
+        flow.context = {"entry_id": "entry"}
+        flow.hass.config_entries.async_get_entry = Mock(return_value=entry)
+        form = await flow.async_step_reconfigure()
+        schema = form["data_schema"]
+        credentials = {
+            "email": "test@example.invalid", "password": "secret", "control_pin": "123456",
+        }
+        defaults = schema(credentials)
+        assert defaults["region"] == "asia"
+        assert defaults["full_refresh_interval"] == 5
+        with pytest.raises(vol.Invalid):
+            schema({})
+        for value in (0, 61):
+            with pytest.raises(vol.Invalid):
+                schema({**credentials, "full_refresh_interval": value})
+        invalid = await flow.async_step_reconfigure(schema({
+            **credentials, "region": "europe", "full_refresh_interval": 1.5,
+        }))
+        assert invalid["errors"] == {"base": "interval_whole_minutes"}
+        flow.hass.config_entries.async_update_entry.assert_not_called()
+        retry = invalid["data_schema"](credentials)
+        assert retry["region"] == "europe"
+        assert retry["full_refresh_interval"] == 5
+
+        result = await flow.async_step_reconfigure(schema({
+            **credentials, "region": "europe", "full_refresh_interval": 1,
+        }))
+        assert result["step_id"] == "verify"
+        flow.hass.config_entries.async_update_entry.assert_not_called()
+        api.verify_device_code.side_effect = ValueError("invalid code")
+        assert (await flow.async_step_verify({"verification_code": "bad"}))["errors"]
+        flow.hass.config_entries.async_update_entry.assert_not_called()
+        api.verify_device_code.side_effect = None
+        result = await flow.async_step_verify({"verification_code": "123456"})
+        assert result["reason"] == "reconfigure_successful"
+        update = flow.hass.config_entries.async_update_entry.call_args.kwargs
+        assert update["data"]["region"] == "europe"
+        assert update["options"] == {"full_refresh_interval": 1, "other_option": "keep"}
+        assert "email" not in update["data"] and "password" not in update["data"]
+
     asyncio.run(run())
 
 
