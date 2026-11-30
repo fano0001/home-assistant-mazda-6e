@@ -28,6 +28,7 @@
           "full_refresh_interval": "Standardintervall für vollständige Aktualisierung",
           "full_refresh_interval_charging": "Aktualisierungsintervall beim Laden",
           "full_refresh_interval_parked": "Aktualisierungsintervall beim Parken",
+          "parked_grace_period": "Wartezeit beim Parken",
           "password": "Passwort",
           "region": "Region"
         },
@@ -35,7 +36,8 @@
           "control_pin": "Der sechsstellige Code für die Fahrzeugsteuerung über die Cloud.",
           "full_refresh_interval": "Minuten zwischen vollständigen Cloud-Aktualisierungen, wenn kein anderes Intervall gilt.",
           "full_refresh_interval_charging": "Gilt beim Laden oder wenn der Ladevorgang pausiert.",
-          "full_refresh_interval_parked": "Gilt nach 10 Minuten Parken ohne Ladevorgang."
+          "full_refresh_interval_parked": "Gilt nach der Wartezeit beim Parken ohne Ladevorgang.",
+          "parked_grace_period": "Minuten bis das Parkintervall gilt. 0 bedeutet keine Wartezeit."
         },
         "description": "Gib deine Mazda-Zugangsdaten und den Kontroll-Passcode ein.",
         "title": "Cloud-Steuerung konfigurieren"
@@ -71,12 +73,14 @@
         "data": {
           "full_refresh_interval": "Standardintervall für vollständige Aktualisierung",
           "full_refresh_interval_charging": "Aktualisierungsintervall beim Laden",
-          "full_refresh_interval_parked": "Aktualisierungsintervall beim Parken"
+          "full_refresh_interval_parked": "Aktualisierungsintervall beim Parken",
+          "parked_grace_period": "Wartezeit beim Parken"
         },
         "data_description": {
           "full_refresh_interval": "Minuten zwischen vollständigen Cloud-Aktualisierungen, wenn kein anderes Intervall gilt.",
           "full_refresh_interval_charging": "Gilt beim Laden oder wenn der Ladevorgang pausiert.",
-          "full_refresh_interval_parked": "Gilt nach 10 Minuten Parken ohne Ladevorgang."
+          "full_refresh_interval_parked": "Gilt nach der Wartezeit beim Parken ohne Ladevorgang.",
+          "parked_grace_period": "Minuten bis das Parkintervall gilt. 0 bedeutet keine Wartezeit."
         }
       }
     }

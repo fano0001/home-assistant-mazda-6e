@@ -11,7 +11,8 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 
 from .const import (
     CONF_FULL_REFRESH_INTERVAL, CONF_FULL_REFRESH_INTERVAL_CHARGING,
-    CONF_FULL_REFRESH_INTERVAL_PARKED, DOMAIN, FALLBACK_UPDATE_INTERVAL, full_refresh_intervals,
+    CONF_FULL_REFRESH_INTERVAL_PARKED, CONF_PARKED_GRACE_PERIOD, DEFAULT_PARKED_GRACE_PERIOD,
+    DOMAIN, FALLBACK_UPDATE_INTERVAL, full_refresh_intervals,
 )
 from .models import ChargeStatus, Mazda6eVehicle, VehicleStatus
 from .api import MazdaApiError
@@ -22,7 +23,6 @@ _LOGGER = logging.getLogger(__name__)
 
 class Mazda6eCoordinator(DataUpdateCoordinator):
     RECONNECT_INITIAL_DELAY = 5
-    PARKED_GRACE_SECONDS = 600
 
     def __init__(self, hass, config_entry, mazda6e_api):
         """Initialize my coordinator."""
@@ -40,6 +40,9 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
             key: minutes * 60 for key, minutes in full_refresh_intervals(self.config_entry.options).items()
         }
         self._full_refresh_interval = self._full_refresh_intervals[CONF_FULL_REFRESH_INTERVAL]
+        self._parked_grace_seconds = self.config_entry.options.get(
+            CONF_PARKED_GRACE_PERIOD, DEFAULT_PARKED_GRACE_PERIOD,
+        ) * 60
         self._last_full_refresh = monotonic()
         self._parked_since = {}
         self._unsub_full_refresh = None
@@ -72,6 +75,7 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
             "seconds_since_report": None if last is None else round(monotonic() - last, 1),
             "full_refresh_interval_seconds": self._full_refresh_interval,
             "configured_full_refresh_intervals_seconds": dict(self._full_refresh_intervals),
+            "parked_grace_period_seconds": self._parked_grace_seconds,
             "fallback_interval_seconds": FALLBACK_UPDATE_INTERVAL,
             "polling_enabled": not self.config_entry.pref_disable_polling,
             "fallback_active": not self.config_entry.pref_disable_polling and (
@@ -106,7 +110,7 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
                 intervals.append(self._full_refresh_intervals[CONF_FULL_REFRESH_INTERVAL_CHARGING])
             elif vehicle_status == VehicleStatus.PARKED:
                 parked_ids.add(vehicle_id)
-                grace_end = self._parked_since.setdefault(vehicle_id, now) + self.PARKED_GRACE_SECONDS
+                grace_end = self._parked_since.setdefault(vehicle_id, now) + self._parked_grace_seconds
                 if now < grace_end:
                     grace_deadlines.append(grace_end)
                     intervals.append(self._full_refresh_intervals[CONF_FULL_REFRESH_INTERVAL])
@@ -139,6 +143,10 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
             self._unsub_full_refresh = None
         self._full_refresh_deadline = deadline
         if deadline is not None:
+            _LOGGER.debug(
+                "Next full-refresh check in %.1f seconds (effective interval: %s seconds)",
+                max(0, deadline - now), self._full_refresh_interval,
+            )
             self._unsub_full_refresh = async_call_later(
                 self.hass, max(0, deadline - now), self._async_periodic_refresh,
             )
@@ -152,6 +160,7 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
                 and self._mqtt_ready and not self._full_refresh_failed
                 and now >= self._last_full_refresh + self._full_refresh_interval):
             self._last_full_refresh = now
+            _LOGGER.debug("Requesting scheduled full refresh")
             try:
                 await self._async_scheduled_refresh()
             finally:
@@ -162,6 +171,8 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
     async def _async_fallback_refresh(self, _now) -> None:
         if (not self._stopping and not self.config_entry.pref_disable_polling
                 and (not self._mqtt_ready or self._full_refresh_failed)):
+            _LOGGER.debug("Requesting fallback full refresh (MQTT connected: %s, previous refresh failed: %s)",
+                          self._mqtt_ready, self._full_refresh_failed)
             await self._async_scheduled_refresh()
 
     async def _async_scheduled_refresh(self) -> None:
@@ -205,6 +216,7 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
 
     async def _async_reconnect_refresh(self) -> None:
         try:
+            _LOGGER.debug("Requesting MQTT reconnect full refresh")
             await self.async_request_refresh()
         finally:
             self._catchup_task = None
@@ -344,6 +356,8 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         async with self._refresh_lock:
             self._full_refresh_updates = {}
+            started = monotonic()
+            _LOGGER.debug("Full refresh started")
             try:
                 data = await self._async_fetch_full_data()
                 # Reports received while HTTP/MQTT snapshots were in flight
@@ -366,10 +380,14 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
                 self._full_refresh_failed = False
                 self._last_full_refresh = monotonic()
                 self._schedule_full_refresh(data)
+                _LOGGER.debug("Full refresh completed in %.1f seconds for %s vehicle(s)",
+                              monotonic() - started, len(data))
                 return data
-            except Exception:
+            except Exception as err:
                 self._full_refresh_failed = True
                 self._schedule_full_refresh(self.data)
+                _LOGGER.debug("Full refresh failed after %.1f seconds (%s)",
+                              monotonic() - started, type(err).__name__)
                 raise
             finally:
                 self._full_refresh_updates = None

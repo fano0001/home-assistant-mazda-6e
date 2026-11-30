@@ -28,6 +28,7 @@
           "full_refresh_interval": "Default full refresh interval",
           "full_refresh_interval_charging": "Full refresh interval while charging",
           "full_refresh_interval_parked": "Full refresh interval while parked",
+          "parked_grace_period": "Parked grace period",
           "password": "Password",
           "region": "Region"
         },
@@ -35,7 +36,8 @@
           "control_pin": "The six-digit passcode used for cloud vehicle controls.",
           "full_refresh_interval": "Minutes between full cloud refreshes when no other interval applies.",
           "full_refresh_interval_charging": "Applies while charging or charging is paused.",
-          "full_refresh_interval_parked": "Applies after 10 minutes parked without charging."
+          "full_refresh_interval_parked": "Applies after the parked grace period without charging.",
+          "parked_grace_period": "Minutes parked before the parked interval applies. Set to 0 for no delay."
         },
         "description": "Enter your Mazda credentials and cloud-control passcode.",
         "title": "Configure cloud controls"
@@ -71,12 +73,14 @@
         "data": {
           "full_refresh_interval": "Default full refresh interval",
           "full_refresh_interval_charging": "Full refresh interval while charging",
-          "full_refresh_interval_parked": "Full refresh interval while parked"
+          "full_refresh_interval_parked": "Full refresh interval while parked",
+          "parked_grace_period": "Parked grace period"
         },
         "data_description": {
           "full_refresh_interval": "Minutes between full cloud refreshes when no other interval applies.",
           "full_refresh_interval_charging": "Applies while charging or charging is paused.",
-          "full_refresh_interval_parked": "Applies after 10 minutes parked without charging."
+          "full_refresh_interval_parked": "Applies after the parked grace period without charging.",
+          "parked_grace_period": "Minutes parked before the parked interval applies. Set to 0 for no delay."
         }
       }
     }

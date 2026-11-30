@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import sys
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock
@@ -614,6 +615,58 @@ def vehicle_data(soc=70, updated=100):
     }
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_full_refresh_debug_logs_result_without_exception_details(coordinator_context, caplog, fails):
+    module, Hass = coordinator_context
+    caplog.set_level(logging.DEBUG, logger=module.__name__)
+
+    async def scenario():
+        coordinator = module.Mazda6eCoordinator(Hass(), None, None)
+        coordinator._async_fetch_full_data = AsyncMock(
+            side_effect=ValueError("private-detail") if fails else None,
+            return_value=vehicle_data(),
+        )
+        if fails:
+            with pytest.raises(ValueError):
+                await coordinator._async_update_data()
+        else:
+            await coordinator._async_update_data()
+
+    asyncio.run(scenario())
+    assert "Full refresh started" in caplog.text
+    if fails:
+        assert "Full refresh failed" in caplog.text
+        assert "ValueError" in caplog.text
+        assert "private-detail" not in caplog.text
+    else:
+        assert "Full refresh completed" in caplog.text
+        assert "2 vehicle(s)" in caplog.text
+
+
+def test_refresh_requests_log_their_trigger(coordinator_context, monkeypatch, caplog):
+    module, Hass = coordinator_context
+    caplog.set_level(logging.DEBUG, logger=module.__name__)
+    monkeypatch.setattr(module, "monotonic", lambda: 1000)
+
+    async def scenario():
+        coordinator = module.Mazda6eCoordinator(Hass(), None, None)
+        coordinator._async_scheduled_refresh = AsyncMock()
+        coordinator._mqtt_ready = True
+        coordinator._last_full_refresh = 0
+        coordinator._timers_started = True
+        coordinator._schedule_full_refresh(None)
+        await coordinator._async_periodic_refresh(None)
+        coordinator._mqtt_ready = False
+        await coordinator._async_fallback_refresh(None)
+        await coordinator._async_reconnect_refresh()
+
+    asyncio.run(scenario())
+    assert "Next full-refresh check" in caplog.text
+    assert "Requesting scheduled full refresh" in caplog.text
+    assert "Requesting fallback full refresh (MQTT connected: False" in caplog.text
+    assert "Requesting MQTT reconnect full refresh" in caplog.text
+
+
 def test_coordinator_push_updates_only_affected_vehicle_without_fetching(coordinator_context):
     module, Hass = coordinator_context
     client = SimpleNamespace(async_get_vehicle_status=AsyncMock())
@@ -889,6 +942,30 @@ def test_refresh_schedule_tracks_push_and_parked_grace(coordinator_context, monk
         assert all(timer["removed"] for timer in hass.timers)
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("grace_minutes", [0, 2, 1440])
+def test_configured_parked_grace_controls_schedule(coordinator_context, monkeypatch, grace_minutes):
+    module, Hass = coordinator_context
+    clock = [0.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    entry = SimpleNamespace(options={
+        "full_refresh_interval": 1440, "full_refresh_interval_parked": 1,
+        "parked_grace_period": grace_minutes,
+    })
+    coordinator = module.Mazda6eCoordinator(Hass(), entry, None)
+    coordinator.data = {1: {"status": {"vehicleStatus": {"status": 2}}}}
+    coordinator._timers_started = True
+    coordinator._mqtt_ready = True
+    coordinator._schedule_full_refresh(coordinator.data)
+    assert coordinator.mqtt_diagnostics["parked_grace_period_seconds"] == grace_minutes * 60
+    if grace_minutes:
+        assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 86400
+        assert coordinator.hass.timers[-1]["interval"] == grace_minutes * 60
+        clock[0] = grace_minutes * 60
+        coordinator._schedule_full_refresh(coordinator.data)
+    assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 60
+    assert coordinator.hass.timers[-1]["interval"] == max(0, 60 - grace_minutes * 60)
 
 
 def test_refresh_schedule_uses_fastest_vehicle_and_ignores_stale_push(coordinator_context, monkeypatch):

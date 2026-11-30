@@ -28,6 +28,7 @@
           "full_refresh_interval": "Standardinterval for fuld opdatering",
           "full_refresh_interval_charging": "Interval for fuld opdatering under opladning",
           "full_refresh_interval_parked": "Interval for fuld opdatering under parkering",
+          "parked_grace_period": "Ventetid ved parkering",
           "password": "Adgangskode",
           "region": "Region"
         },
@@ -35,7 +36,8 @@
           "control_pin": "Den sekscifrede kode til fjernstyring af bilen via cloud.",
           "full_refresh_interval": "Minutter mellem fulde cloudopdateringer, når intet andet interval gælder.",
           "full_refresh_interval_charging": "Gælder under opladning, eller når opladningen er sat på pause.",
-          "full_refresh_interval_parked": "Gælder efter 10 minutters parkering uden opladning."
+          "full_refresh_interval_parked": "Gælder efter ventetiden ved parkering uden opladning.",
+          "parked_grace_period": "Minutter parkeret, før parkeringsintervallet gælder. Vælg 0 for ingen ventetid."
         },
         "description": "Indtast oplysningerne til din Mazda-konto og kontrolkoden til cloudstyring.",
         "title": "Konfigurer cloudstyring"
@@ -71,12 +73,14 @@
         "data": {
           "full_refresh_interval": "Standardinterval for fuld opdatering",
           "full_refresh_interval_charging": "Interval for fuld opdatering under opladning",
-          "full_refresh_interval_parked": "Interval for fuld opdatering under parkering"
+          "full_refresh_interval_parked": "Interval for fuld opdatering under parkering",
+          "parked_grace_period": "Ventetid ved parkering"
         },
         "data_description": {
           "full_refresh_interval": "Minutter mellem fulde cloudopdateringer, når intet andet interval gælder.",
           "full_refresh_interval_charging": "Gælder under opladning, eller når opladningen er sat på pause.",
-          "full_refresh_interval_parked": "Gælder efter 10 minutters parkering uden opladning."
+          "full_refresh_interval_parked": "Gælder efter ventetiden ved parkering uden opladning.",
+          "parked_grace_period": "Minutter parkeret, før parkeringsintervallet gælder. Vælg 0 for ingen ventetid."
         }
       }
     }
