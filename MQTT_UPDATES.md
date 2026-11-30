@@ -16,12 +16,25 @@ The MQTT 5 connection uses validated TLS and subscribes to the configured
 send vehicle-control commands. Vehicles sharing a broker/login identity share
 one session, with reports routed by their configured vehicle topics.
 
-- Full reconciliation runs every 15 minutes, independently of push updates.
+- Full reconciliation runs independently of push updates. **Configure** offers
+  default, charging and parked intervals from 1 to 1,440 minutes. New entries
+  default to 15 minutes for all three; existing entries use their previous
+  interval until changed. Charging and paused charging use the charging
+  interval. The parked interval applies after the configurable parked grace
+  period (0–1,440 minutes, default 10) without charging; 0 applies it without
+  delay. The grace period starts when parking is observed, resets when charging
+  starts or the car is no longer parked, and restarts after integration reload.
+  Other or unknown states use the default. For multiple vehicles the
+  shortest applicable interval is used. Status changes can trigger an earlier
+  refresh when the new interval has already elapsed.
+- More frequent refreshes increase requests to Mazda and do not guarantee that
+  the cloud has received a fresh reading from the car.
 - EU full snapshots use HTTPS. Asia reads through the persistent MQTT session,
   avoiding a second connection with the same client ID.
 - Reconnection requests a catch-up refresh. Failures retry from 5 seconds up to
   5 minutes, with fresh bootstrap credentials on each attempt.
 - Disconnection or a failed full refresh enables 60-second fallback polling.
+- While fallback is active, it replaces the regular reconciliation schedule.
 - Disabling polling stops scheduled and reconnect refreshes; push remains active.
 - Unload and shutdown cancel owned tasks, remove timers and close connections.
 

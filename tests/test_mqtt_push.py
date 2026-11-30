@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import sys
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock
@@ -552,6 +553,7 @@ def coordinator_context(modules, monkeypatch):
             self.hass = hass
             self.config_entry = SimpleNamespace(
                 pref_disable_polling=False,
+                options={} if kwargs["config_entry"] is None else kwargs["config_entry"].options,
                 async_create_background_task=lambda hass, coro, name: hass.async_create_background_task(coro, name),
                 async_create_task=lambda hass, coro, name: hass.async_create_task(coro, name),
             )
@@ -578,6 +580,14 @@ def coordinator_context(modules, monkeypatch):
         return remove
 
     events.async_track_time_interval = track
+    def call_later(hass, delay, callback):
+        timer = {"callback": callback, "interval": delay, "removed": False}
+        hass.timers.append(timer)
+        def remove():
+            timer["removed"] = True
+        return remove
+
+    events.async_call_later = call_later
     monkeypatch.setitem(sys.modules, "homeassistant.helpers", helpers)
     monkeypatch.setitem(sys.modules, "homeassistant.helpers.update_coordinator", update)
     monkeypatch.setitem(sys.modules, "homeassistant.helpers.event", events)
@@ -603,6 +613,58 @@ def vehicle_data(soc=70, updated=100):
         1: {"vehicle": "one", "status": {"lastUpdatedAt": updated, "vehicleStatus": {"soc": soc, "drvMileage": 300}}, "battery_preheating_plan": {"enabled": True}},
         2: {"vehicle": "two", "status": {"vehicleStatus": {"soc": 80}}},
     }
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_full_refresh_debug_logs_result_without_exception_details(coordinator_context, caplog, fails):
+    module, Hass = coordinator_context
+    caplog.set_level(logging.DEBUG, logger=module.__name__)
+
+    async def scenario():
+        coordinator = module.Mazda6eCoordinator(Hass(), None, None)
+        coordinator._async_fetch_full_data = AsyncMock(
+            side_effect=ValueError("private-detail") if fails else None,
+            return_value=vehicle_data(),
+        )
+        if fails:
+            with pytest.raises(ValueError):
+                await coordinator._async_update_data()
+        else:
+            await coordinator._async_update_data()
+
+    asyncio.run(scenario())
+    assert "Full refresh started" in caplog.text
+    if fails:
+        assert "Full refresh failed" in caplog.text
+        assert "ValueError" in caplog.text
+        assert "private-detail" not in caplog.text
+    else:
+        assert "Full refresh completed" in caplog.text
+        assert "2 vehicle(s)" in caplog.text
+
+
+def test_refresh_requests_log_their_trigger(coordinator_context, monkeypatch, caplog):
+    module, Hass = coordinator_context
+    caplog.set_level(logging.DEBUG, logger=module.__name__)
+    monkeypatch.setattr(module, "monotonic", lambda: 1000)
+
+    async def scenario():
+        coordinator = module.Mazda6eCoordinator(Hass(), None, None)
+        coordinator._async_scheduled_refresh = AsyncMock()
+        coordinator._mqtt_ready = True
+        coordinator._last_full_refresh = 0
+        coordinator._timers_started = True
+        coordinator._schedule_full_refresh(None)
+        await coordinator._async_periodic_refresh(None)
+        coordinator._mqtt_ready = False
+        await coordinator._async_fallback_refresh(None)
+        await coordinator._async_reconnect_refresh()
+
+    asyncio.run(scenario())
+    assert "Next full-refresh check" in caplog.text
+    assert "Requesting scheduled full refresh" in caplog.text
+    assert "Requesting fallback full refresh (MQTT connected: False" in caplog.text
+    assert "Requesting MQTT reconnect full refresh" in caplog.text
 
 
 def test_coordinator_push_updates_only_affected_vehicle_without_fetching(coordinator_context):
@@ -745,8 +807,10 @@ def test_reconciliation_drops_removed_vehicle_and_ignores_stale_report(coordinat
     asyncio.run(scenario())
 
 
-def test_timers_are_independent_of_reports_and_unload_cleans_up(coordinator_context):
+def test_timers_are_independent_of_reports_and_unload_cleans_up(coordinator_context, monkeypatch):
     module, Hass = coordinator_context
+    clock = [0.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
 
     async def scenario():
         hass = Hass()
@@ -768,23 +832,243 @@ def test_timers_are_independent_of_reports_and_unload_cleans_up(coordinator_cont
                 await asyncio.sleep(0)
             assert coordinator._mqtt_ready
             assert coordinator.update_interval is None
-            assert [timer["interval"] for timer in hass.timers] == [900, 60]
+            assert [timer["interval"] for timer in hass.timers] == [60, 900]
             coordinator.async_request_refresh.reset_mock()
             for soc in range(73, 83):
                 coordinator._handle_mqtt_update(1, {"vehicleStatus": {"soc": soc}})
             coordinator.async_request_refresh.assert_not_awaited()
+            clock[0] = 900
+            hass.timers[1]["removed"] = True
+            await hass.timers[1]["callback"](None)
+            assert coordinator.async_request_refresh.await_count == 1
             await hass.timers[0]["callback"](None)
             assert coordinator.async_request_refresh.await_count == 1
-            await hass.timers[1]["callback"](None)
-            assert coordinator.async_request_refresh.await_count == 1
             coordinator._mqtt_ready = False
-            await hass.timers[1]["callback"](None)
+            await hass.timers[0]["callback"](None)
             assert coordinator.async_request_refresh.await_count == 2
         finally:
             await coordinator.async_stop()
         assert cleanup.is_set()
         assert all(timer["removed"] for timer in hass.timers)
         assert all(task.done() for task in hass.tasks)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("minutes", [1, 5, 60, 1440])
+def test_configured_full_refresh_interval_keeps_fallback(coordinator_context, minutes):
+    module, Hass = coordinator_context
+
+    async def scenario():
+        hass = Hass()
+        entry = SimpleNamespace(options={"full_refresh_interval": minutes})
+        client = SimpleNamespace(async_listen_updates=AsyncMock(side_effect=OSError("offline")))
+        coordinator = module.Mazda6eCoordinator(hass, entry, client)
+        coordinator.async_start()
+        try:
+            assert [timer["interval"] for timer in hass.timers] == [60]
+            assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == minutes * 60
+            assert coordinator.mqtt_diagnostics["fallback_interval_seconds"] == 60
+            await coordinator._async_periodic_refresh(None)
+            await hass.timers[0]["callback"](None)
+            coordinator.async_request_refresh.assert_awaited_once()
+        finally:
+            await coordinator.async_stop()
+
+    asyncio.run(scenario())
+
+
+def test_refresh_schedule_tracks_push_and_parked_grace(coordinator_context, monkeypatch):
+    module, Hass = coordinator_context
+    clock = [0.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+
+    async def scenario():
+        hass = Hass()
+        entry = SimpleNamespace(options={
+            "full_refresh_interval": 15, "full_refresh_interval_charging": 2,
+            "full_refresh_interval_parked": 30,
+        })
+
+        async def listen(*args):
+            await asyncio.Future()
+
+        coordinator = module.Mazda6eCoordinator(hass, entry, SimpleNamespace(async_listen_updates=listen))
+        coordinator.data = {1: {"status": {"vehicleStatus": {"status": 2}, "charge": {"chargeStatus": 0}}}}
+        coordinator.async_start()
+        coordinator._mqtt_ready = True
+        coordinator._schedule_full_refresh(coordinator.data)
+        try:
+            grace_timer = hass.timers[-1]
+            assert grace_timer["interval"] == 600
+            assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 900
+            clock[0] = 100
+            coordinator._handle_mqtt_update(1, {"vehicleStatus": {"soc": 75}})
+            assert hass.timers[-1] is grace_timer
+
+            clock[0] = 600
+            grace_timer["removed"] = True
+            await grace_timer["callback"](None)
+            coordinator.async_request_refresh.assert_not_awaited()
+            assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 1800
+            assert hass.timers[-1]["interval"] == 1200
+
+            clock[0] = 800
+            coordinator._handle_mqtt_update(1, {"charge": {"chargeStatus": 6}})
+            charging_timer = hass.timers[-1]
+            assert charging_timer["interval"] == 0
+            assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 120
+            charging_timer["removed"] = True
+            await charging_timer["callback"](None)
+            coordinator.async_request_refresh.assert_awaited_once()
+            assert hass.timers[-1]["interval"] == 120
+
+            clock[0] = 810
+            charging_timer = hass.timers[-1]
+            coordinator._handle_mqtt_update(1, {"charge": {"chargeStatus": 7}})
+            assert hass.timers[-1] is charging_timer
+            coordinator._handle_mqtt_update(1, {"charge": {"chargeStatus": 0}})
+            assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 900
+            assert hass.timers[-1]["interval"] == 600
+            clock[0] = 1410
+            grace_timer = hass.timers[-1]
+            grace_timer["removed"] = True
+            await grace_timer["callback"](None)
+            assert coordinator.async_request_refresh.await_count == 1
+            assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 1800
+            assert hass.timers[-1]["interval"] == 1190
+        finally:
+            await coordinator.async_stop()
+        assert all(timer["removed"] for timer in hass.timers)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("grace_minutes", [0, 2, 1440])
+def test_configured_parked_grace_controls_schedule(coordinator_context, monkeypatch, grace_minutes):
+    module, Hass = coordinator_context
+    clock = [0.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    entry = SimpleNamespace(options={
+        "full_refresh_interval": 1440, "full_refresh_interval_parked": 1,
+        "parked_grace_period": grace_minutes,
+    })
+    coordinator = module.Mazda6eCoordinator(Hass(), entry, None)
+    coordinator.data = {1: {"status": {"vehicleStatus": {"status": 2}}}}
+    coordinator._timers_started = True
+    coordinator._mqtt_ready = True
+    coordinator._schedule_full_refresh(coordinator.data)
+    assert coordinator.mqtt_diagnostics["parked_grace_period_seconds"] == grace_minutes * 60
+    if grace_minutes:
+        assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 86400
+        assert coordinator.hass.timers[-1]["interval"] == grace_minutes * 60
+        clock[0] = grace_minutes * 60
+        coordinator._schedule_full_refresh(coordinator.data)
+    assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 60
+    assert coordinator.hass.timers[-1]["interval"] == max(0, 60 - grace_minutes * 60)
+
+
+def test_refresh_schedule_uses_fastest_vehicle_and_ignores_stale_push(coordinator_context, monkeypatch):
+    module, Hass = coordinator_context
+    clock = [0.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    entry = SimpleNamespace(options={
+        "full_refresh_interval": 15, "full_refresh_interval_charging": 2,
+        "full_refresh_interval_parked": 30,
+    })
+    coordinator = module.Mazda6eCoordinator(Hass(), entry, None)
+    coordinator.data = {
+        1: {"status": {"lastUpdatedAt": 200, "vehicleStatus": {"status": 2}}},
+        2: {"status": {"vehicleStatus": {"status": 1}}},
+    }
+    coordinator._schedule_full_refresh(coordinator.data)
+    clock[0] = 600
+    coordinator._schedule_full_refresh(coordinator.data)
+    assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 900
+    coordinator._handle_mqtt_update(2, {"charge": {"chargeStatus": 6}})
+    assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 120
+    coordinator._handle_mqtt_update(1, {"lastUpdatedAt": 100, "vehicleStatus": {"status": 1}})
+    assert coordinator.data[1]["status"]["vehicleStatus"]["status"] == 2
+    coordinator._handle_mqtt_update(2, {"charge": {"chargeStatus": 0}, "vehicleStatus": {"status": 2}})
+    assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 900
+    clock[0] = 1200
+    coordinator._schedule_full_refresh(coordinator.data)
+    assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 1800
+
+
+def test_full_snapshot_reschedules_for_charging(coordinator_context, monkeypatch):
+    module, Hass = coordinator_context
+    clock = [0.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+
+    async def scenario():
+        hass = Hass()
+        entry = SimpleNamespace(options={
+            "full_refresh_interval": 15, "full_refresh_interval_charging": 2,
+            "full_refresh_interval_parked": 30,
+        })
+
+        async def listen(*args):
+            await asyncio.Future()
+
+        coordinator = module.Mazda6eCoordinator(hass, entry, SimpleNamespace(async_listen_updates=listen))
+        coordinator.data = {1: {"status": {"vehicleStatus": {"status": 1}}}}
+        coordinator.async_start()
+        coordinator._mqtt_ready = True
+        coordinator._schedule_full_refresh(coordinator.data)
+        original_timer = hass.timers[-1]
+        try:
+            clock[0] = 100
+            coordinator._async_fetch_full_data = AsyncMock(return_value={
+                1: {"status": {"charge": {"chargeStatus": 6}}},
+            })
+            await coordinator._async_update_data()
+            assert original_timer["removed"]
+            assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == 120
+            assert hass.timers[-1]["interval"] == 120
+        finally:
+            await coordinator.async_stop()
+
+    asyncio.run(scenario())
+
+
+def test_reconnect_catchup_precedes_overdue_periodic_refresh(coordinator_context, monkeypatch):
+    module, Hass = coordinator_context
+    clock = [0.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+
+    async def scenario():
+        hass = Hass()
+        entered = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def listen(*args):
+            await asyncio.Future()
+
+        coordinator = module.Mazda6eCoordinator(hass, None, SimpleNamespace(async_listen_updates=listen))
+        coordinator.data = vehicle_data()
+
+        async def refresh():
+            entered.set()
+            await finish.wait()
+            coordinator._last_full_refresh = clock[0]
+
+        coordinator.async_request_refresh = AsyncMock(side_effect=refresh)
+        coordinator.async_start()
+        try:
+            clock[0] = 1000
+            coordinator._handle_mqtt_ready()
+            catchup = coordinator._catchup_task
+            await entered.wait()
+            assert coordinator._unsub_full_refresh is None
+            coordinator._handle_mqtt_update(1, {"vehicleStatus": {"soc": 71}})
+            assert coordinator._unsub_full_refresh is None
+            finish.set()
+            await catchup
+            coordinator.async_request_refresh.assert_awaited_once()
+            assert hass.timers[-1]["interval"] == 900
+        finally:
+            await coordinator.async_stop()
 
     asyncio.run(scenario())
 
@@ -859,6 +1143,8 @@ def test_unload_cancels_inflight_timer_refresh(coordinator_context):
 
     async def scenario():
         coordinator = module.Mazda6eCoordinator(Hass(), None, None)
+        coordinator._mqtt_ready = True
+        coordinator._last_full_refresh -= coordinator._full_refresh_interval
         entered = asyncio.Event()
 
         async def refresh():

@@ -8,6 +8,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+import probatio as vol
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -28,26 +29,29 @@ def module(monkeypatch):
             return {"type": "abort", **kwargs}
 
     modules = {name: ModuleType(name) for name in (
-        "homeassistant", "homeassistant.config_entries", "homeassistant.const",
+        "homeassistant", "homeassistant.config_entries", "homeassistant.const", "homeassistant.data_entry_flow",
         "homeassistant.helpers", "homeassistant.helpers.aiohttp_client",
         "homeassistant.helpers.selector",
         "login_test", "login_test.api", "login_test.const",
     )}
     modules["login_test"].__path__ = [str(ROOT)]
     modules["homeassistant.config_entries"].ConfigFlow = Flow
+    modules["homeassistant.config_entries"].OptionsFlowWithReload = Flow
+    modules["homeassistant.data_entry_flow"].probatio = vol
     modules["homeassistant.const"].CONF_EMAIL = "email"
     modules["homeassistant.const"].CONF_PASSWORD = "password"
     modules["homeassistant.const"].CONF_REGION = "region"
     modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = lambda hass: None
-    modules["login_test.const"].DOMAIN = "mazda_6e"
-    modules["login_test.const"].CONF_CONTROL_PIN = "control_pin"
-    modules["login_test.const"].REGION_EUROPE = "europe"
-    modules["login_test.const"].REGION_ASIA = "asia"
     modules["homeassistant.helpers.selector"].TextSelector = lambda config: str
     modules["homeassistant.helpers.selector"].TextSelectorConfig = lambda **kwargs: kwargs
     modules["homeassistant.helpers.selector"].TextSelectorType = SimpleNamespace(PASSWORD="password")
     modules["homeassistant.helpers.selector"].SelectSelector = lambda config: str
     modules["homeassistant.helpers.selector"].SelectSelectorConfig = lambda **kwargs: kwargs
+    modules["homeassistant.helpers.selector"].NumberSelector = lambda config: vol.All(
+        vol.Coerce(float), vol.Range(min=config["min"], max=config["max"]),
+    )
+    modules["homeassistant.helpers.selector"].NumberSelectorConfig = lambda **kwargs: kwargs
+    modules["homeassistant.helpers.selector"].NumberSelectorMode = SimpleNamespace(BOX="box")
     api = SimpleNamespace(refresh="synthetic-refresh", login_email_password=AsyncMock(return_value={
         "token": "synthetic-token", "refreshToken": "synthetic-refresh", "emailVerify": True,
     }), send_device_login=AsyncMock(), verify_device_code=AsyncMock())
@@ -55,7 +59,7 @@ def module(monkeypatch):
     modules["login_test.api"].MazdaLoginError = type("MazdaLoginError", (Exception,), {})
     for name, value in modules.items():
         monkeypatch.setitem(sys.modules, name, value)
-    for name in ("credential_crypto", "config_flow"):
+    for name in ("const", "credential_crypto", "config_flow"):
         spec = importlib.util.spec_from_file_location("login_test." + name, ROOT / (name + ".py"))
         loaded = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, spec.name, loaded)
@@ -99,27 +103,155 @@ def test_plaintext_login_verification_and_unique_identity(module):
     asyncio.run(run())
 
 
+def test_refresh_interval_options_validate_and_preserve_existing_options(module):
+    mod, _ = module
+
+    async def run():
+        flow = mod.Mazda6eConfigFlow.async_get_options_flow(None)
+        flow.config_entry = SimpleNamespace(options={"other_option": "keep"})
+        form = await flow.async_step_init()
+        schema = form["data_schema"]
+        assert schema({}) == {
+            "full_refresh_interval": 15.0, "full_refresh_interval_charging": 15.0,
+            "full_refresh_interval_parked": 15.0, "parked_grace_period": 10.0,
+        }
+        for value in (1, 1440):
+            user_input = schema({key: value for key in mod.FULL_REFRESH_INTERVAL_KEYS})
+            result = await flow.async_step_init(user_input)
+            assert result["data"] == {
+                **{key: value for key in mod.FULL_REFRESH_INTERVAL_KEYS},
+                "parked_grace_period": 10, "other_option": "keep",
+            }
+        for value in (0, 1441):
+            with pytest.raises(vol.Invalid):
+                schema({"full_refresh_interval": value})
+        for key in mod.REFRESH_SETTING_KEYS:
+            result = await flow.async_step_init(schema({key: 1.5}))
+            assert result["errors"] == {"base": "interval_whole_minutes"}
+        flow.config_entry.options["full_refresh_interval"] = 5
+        schema = (await flow.async_step_init())["data_schema"]
+        assert schema({}) == {
+            **{key: 5.0 for key in mod.FULL_REFRESH_INTERVAL_KEYS}, "parked_grace_period": 10,
+        }
+        intervals = {
+            "full_refresh_interval": 1, "full_refresh_interval_charging": 10,
+            "full_refresh_interval_parked": 1440, "parked_grace_period": 0,
+        }
+        result = await flow.async_step_init(schema(intervals))
+        assert result["data"] == {**intervals, "other_option": "keep"}
+        assert (await flow.async_step_init(schema({"parked_grace_period": 1440})))["data"]["parked_grace_period"] == 1440
+        for value in (-1, 1441):
+            with pytest.raises(vol.Invalid):
+                schema({"parked_grace_period": value})
+
+    asyncio.run(run())
+
+
+def test_flow_schemas_use_home_assistant_serializer(module):
+    mod, _ = module
+    assert vol.to_field_list(mod.STEP3_SCHEMA)[0]["name"] == "verification_code"
+
+
+def test_legacy_home_assistant_uses_voluptuous(module, monkeypatch):
+    mod, _ = module
+    import voluptuous
+
+    monkeypatch.delattr(sys.modules["homeassistant.data_entry_flow"], "probatio")
+    spec = importlib.util.spec_from_file_location("login_test.legacy_config_flow", ROOT / "config_flow.py")
+    legacy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(legacy)
+    assert legacy.vol is voluptuous
+    assert legacy.STEP3_SCHEMA({"verification_code": "123456"}) == {"verification_code": "123456"}
+
+
 def test_reconfigure_adds_control_pin_and_key(module):
     mod, api = module
     async def run():
         flow = new_flow(mod)
-        entry = SimpleNamespace(data={"deviceid": "existing-device"}, entry_id="entry")
+        entry = SimpleNamespace(data={"deviceid": "existing-device"}, options={}, entry_id="entry")
         flow.context = {"entry_id": "entry"}
         flow.hass.config_entries.async_get_entry = Mock(return_value=entry)
-        assert (await flow.async_step_reconfigure())["step_id"] == "reconfigure"
-        invalid = await flow.async_step_reconfigure({
+        form = await flow.async_step_reconfigure()
+        assert form["step_id"] == "reconfigure"
+        user_input = form["data_schema"]({
             "email": "test@example.invalid", "password": "secret", "control_pin": "123",
         })
+        assert user_input["region"] == "europe"
+        assert user_input["full_refresh_interval"] == 15
+        invalid = await flow.async_step_reconfigure(user_input)
         assert invalid["errors"] == {"control_pin": "invalid_control_pin"}
         api.login_email_password.return_value["emailVerify"] = False
-        result = await flow.async_step_reconfigure({
+        result = await flow.async_step_reconfigure(form["data_schema"]({
             "email": "test@example.invalid", "password": "secret", "control_pin": "123456",
-        })
+        }))
         assert result["reason"] == "reconfigure_successful"
         data = flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]
         assert data["control_pin"] == "123456"
         assert data["control_private_key"]
         assert data["deviceid"] == "existing-device"
+        assert flow.hass.config_entries.async_update_entry.call_args.kwargs["options"] == {
+            **{key: 15 for key in mod.FULL_REFRESH_INTERVAL_KEYS}, "parked_grace_period": 10,
+        }
+    asyncio.run(run())
+
+
+def test_reconfigure_retains_and_updates_region_and_interval_after_verification(module):
+    mod, api = module
+
+    async def run():
+        flow = new_flow(mod)
+        entry = SimpleNamespace(
+            data={"deviceid": "existing-device", "region": "asia"},
+            options={"full_refresh_interval": 5, "parked_grace_period": 23, "other_option": "keep"},
+            entry_id="entry",
+        )
+        flow.context = {"entry_id": "entry"}
+        flow.hass.config_entries.async_get_entry = Mock(return_value=entry)
+        form = await flow.async_step_reconfigure()
+        schema = form["data_schema"]
+        credentials = {
+            "email": "test@example.invalid", "password": "secret", "control_pin": "123456",
+        }
+        defaults = schema(credentials)
+        assert defaults["region"] == "asia"
+        assert all(defaults[key] == 5 for key in mod.FULL_REFRESH_INTERVAL_KEYS)
+        assert defaults["parked_grace_period"] == 23
+        with pytest.raises(vol.Invalid):
+            schema({})
+        for value in (0, 1441):
+            with pytest.raises(vol.Invalid):
+                schema({**credentials, "full_refresh_interval": value})
+        invalid = await flow.async_step_reconfigure(schema({
+            **credentials, "region": "europe", "full_refresh_interval": 1.5,
+        }))
+        assert invalid["errors"] == {"base": "interval_whole_minutes"}
+        flow.hass.config_entries.async_update_entry.assert_not_called()
+        retry = invalid["data_schema"](credentials)
+        assert retry["region"] == "europe"
+        assert retry["full_refresh_interval"] == 5
+        assert retry["parked_grace_period"] == 23
+
+        result = await flow.async_step_reconfigure(schema({
+            **credentials, "region": "europe", "full_refresh_interval": 1,
+            "full_refresh_interval_charging": 10, "full_refresh_interval_parked": 30,
+            "parked_grace_period": 0,
+        }))
+        assert result["step_id"] == "verify"
+        flow.hass.config_entries.async_update_entry.assert_not_called()
+        api.verify_device_code.side_effect = ValueError("invalid code")
+        assert (await flow.async_step_verify({"verification_code": "bad"}))["errors"]
+        flow.hass.config_entries.async_update_entry.assert_not_called()
+        api.verify_device_code.side_effect = None
+        result = await flow.async_step_verify({"verification_code": "123456"})
+        assert result["reason"] == "reconfigure_successful"
+        update = flow.hass.config_entries.async_update_entry.call_args.kwargs
+        assert update["data"]["region"] == "europe"
+        assert update["options"] == {
+            "full_refresh_interval": 1, "full_refresh_interval_charging": 10,
+            "full_refresh_interval_parked": 30, "parked_grace_period": 0, "other_option": "keep",
+        }
+        assert "email" not in update["data"] and "password" not in update["data"]
+
     asyncio.run(run())
 
 

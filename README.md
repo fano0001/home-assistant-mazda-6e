@@ -7,6 +7,8 @@ This integration accepts your email and password and encrypts them internally. A
 
 The integration exposes a lock entity for the vehicle doors. Mazda's six-digit Control Passcode can be entered during setup or later through **Reconfigure**. The lock entity remains unavailable until the passcode and control key have been configured. Normal Home Assistant lock and unlock actions do not ask for a code.
 
+The integration's **Configure** options and **Reconfigure** allow separate full cloud refresh intervals for default, charging, and parked states, from 1 to 1,440 minutes. All default to 15 minutes; existing installations retain their previous interval for all three. The parked grace period is configurable from 0 to 1,440 minutes and defaults to 10 minutes. Reconfigure retains the selected region and refresh settings but requires the credentials again. MQTT push updates and the one-minute fallback remain independent of these settings. See [MQTT updates](MQTT_UPDATES.md).
+
 ## Installation
 
 ## With HACS
