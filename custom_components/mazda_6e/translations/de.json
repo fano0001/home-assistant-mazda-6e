@@ -55,6 +55,21 @@
       }
     }
   },
+  "options": {
+    "error": {
+      "interval_whole_minutes": "Gib eine ganze Anzahl von Minuten ein."
+    },
+    "step": {
+      "init": {
+        "data": {
+          "full_refresh_interval": "Intervall für vollständige Aktualisierung"
+        },
+        "data_description": {
+          "full_refresh_interval": "Minuten zwischen vollständigen Cloud-Aktualisierungen. Häufigere Aktualisierungen erhöhen die Anzahl der Anfragen an Mazda."
+        }
+      }
+    }
+  },
   "selector": {
     "region": {
       "options": {

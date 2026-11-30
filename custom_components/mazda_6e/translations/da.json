@@ -55,6 +55,21 @@
       }
     }
   },
+  "options": {
+    "error": {
+      "interval_whole_minutes": "Indtast et helt antal minutter."
+    },
+    "step": {
+      "init": {
+        "data": {
+          "full_refresh_interval": "Interval for fuld opdatering"
+        },
+        "data_description": {
+          "full_refresh_interval": "Minutter mellem fulde cloudopdateringer. Hyppigere opdateringer giver flere forespørgsler til Mazda."
+        }
+      }
+    }
+  },
   "selector": {
     "region": {
       "options": {

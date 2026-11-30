@@ -8,6 +8,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+import probatio as vol
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -28,19 +29,23 @@ def module(monkeypatch):
             return {"type": "abort", **kwargs}
 
     modules = {name: ModuleType(name) for name in (
-        "homeassistant", "homeassistant.config_entries", "homeassistant.const",
+        "homeassistant", "homeassistant.config_entries", "homeassistant.const", "homeassistant.data_entry_flow",
         "homeassistant.helpers", "homeassistant.helpers.aiohttp_client",
         "homeassistant.helpers.selector",
         "login_test", "login_test.api", "login_test.const",
     )}
     modules["login_test"].__path__ = [str(ROOT)]
     modules["homeassistant.config_entries"].ConfigFlow = Flow
+    modules["homeassistant.config_entries"].OptionsFlowWithReload = Flow
+    modules["homeassistant.data_entry_flow"].probatio = vol
     modules["homeassistant.const"].CONF_EMAIL = "email"
     modules["homeassistant.const"].CONF_PASSWORD = "password"
     modules["homeassistant.const"].CONF_REGION = "region"
     modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = lambda hass: None
     modules["login_test.const"].DOMAIN = "mazda_6e"
     modules["login_test.const"].CONF_CONTROL_PIN = "control_pin"
+    modules["login_test.const"].CONF_FULL_REFRESH_INTERVAL = "full_refresh_interval"
+    modules["login_test.const"].UPDATE_INTERVAL = 900
     modules["login_test.const"].REGION_EUROPE = "europe"
     modules["login_test.const"].REGION_ASIA = "asia"
     modules["homeassistant.helpers.selector"].TextSelector = lambda config: str
@@ -48,6 +53,11 @@ def module(monkeypatch):
     modules["homeassistant.helpers.selector"].TextSelectorType = SimpleNamespace(PASSWORD="password")
     modules["homeassistant.helpers.selector"].SelectSelector = lambda config: str
     modules["homeassistant.helpers.selector"].SelectSelectorConfig = lambda **kwargs: kwargs
+    modules["homeassistant.helpers.selector"].NumberSelector = lambda config: vol.All(
+        vol.Coerce(float), vol.Range(min=config["min"], max=config["max"]),
+    )
+    modules["homeassistant.helpers.selector"].NumberSelectorConfig = lambda **kwargs: kwargs
+    modules["homeassistant.helpers.selector"].NumberSelectorMode = SimpleNamespace(BOX="box")
     api = SimpleNamespace(refresh="synthetic-refresh", login_email_password=AsyncMock(return_value={
         "token": "synthetic-token", "refreshToken": "synthetic-refresh", "emailVerify": True,
     }), send_device_login=AsyncMock(), verify_device_code=AsyncMock())
@@ -97,6 +107,47 @@ def test_plaintext_login_verification_and_unique_identity(module):
         await other.async_step_user({"email": "test@example.invalid", "password": "secret"})
         assert other.deviceid != flow.deviceid
     asyncio.run(run())
+
+
+def test_refresh_interval_options_validate_and_preserve_existing_options(module):
+    mod, _ = module
+
+    async def run():
+        flow = mod.Mazda6eConfigFlow.async_get_options_flow(None)
+        flow.config_entry = SimpleNamespace(options={"other_option": "keep"})
+        form = await flow.async_step_init()
+        schema = form["data_schema"]
+        assert schema({}) == {"full_refresh_interval": 15.0}
+        for value in (1, 60):
+            user_input = schema({"full_refresh_interval": value})
+            result = await flow.async_step_init(user_input)
+            assert result["data"] == {"full_refresh_interval": value, "other_option": "keep"}
+        for value in (0, 61):
+            with pytest.raises(vol.Invalid):
+                schema({"full_refresh_interval": value})
+        result = await flow.async_step_init(schema({"full_refresh_interval": 1.5}))
+        assert result["errors"] == {"base": "interval_whole_minutes"}
+        flow.config_entry.options["full_refresh_interval"] = 5
+        assert (await flow.async_step_init())["data_schema"]({}) == {"full_refresh_interval": 5.0}
+
+    asyncio.run(run())
+
+
+def test_flow_schemas_use_home_assistant_serializer(module):
+    mod, _ = module
+    assert vol.to_field_list(mod.STEP3_SCHEMA)[0]["name"] == "verification_code"
+
+
+def test_legacy_home_assistant_uses_voluptuous(module, monkeypatch):
+    mod, _ = module
+    import voluptuous
+
+    monkeypatch.delattr(sys.modules["homeassistant.data_entry_flow"], "probatio")
+    spec = importlib.util.spec_from_file_location("login_test.legacy_config_flow", ROOT / "config_flow.py")
+    legacy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(legacy)
+    assert legacy.vol is voluptuous
+    assert legacy.STEP3_SCHEMA({"verification_code": "123456"}) == {"verification_code": "123456"}
 
 
 def test_reconfigure_adds_control_pin_and_key(module):

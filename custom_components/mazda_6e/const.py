@@ -1,5 +1,6 @@
 DOMAIN = "mazda_6e"
 CONF_CONTROL_PIN = "control_pin"
+CONF_FULL_REFRESH_INTERVAL = "full_refresh_interval"
 REGION_EUROPE = "europe"
 REGION_ASIA = "asia"
 

@@ -552,6 +552,7 @@ def coordinator_context(modules, monkeypatch):
             self.hass = hass
             self.config_entry = SimpleNamespace(
                 pref_disable_polling=False,
+                options={} if kwargs["config_entry"] is None else kwargs["config_entry"].options,
                 async_create_background_task=lambda hass, coro, name: hass.async_create_background_task(coro, name),
                 async_create_task=lambda hass, coro, name: hass.async_create_task(coro, name),
             )
@@ -789,6 +790,29 @@ def test_timers_are_independent_of_reports_and_unload_cleans_up(coordinator_cont
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("minutes", [1, 5, 60])
+def test_configured_full_refresh_interval_keeps_fallback(coordinator_context, minutes):
+    module, Hass = coordinator_context
+
+    async def scenario():
+        hass = Hass()
+        entry = SimpleNamespace(options={"full_refresh_interval": minutes})
+        client = SimpleNamespace(async_listen_updates=AsyncMock(side_effect=OSError("offline")))
+        coordinator = module.Mazda6eCoordinator(hass, entry, client)
+        coordinator.async_start()
+        try:
+            assert [timer["interval"] for timer in hass.timers] == [minutes * 60, 60]
+            assert coordinator.mqtt_diagnostics["full_refresh_interval_seconds"] == minutes * 60
+            assert coordinator.mqtt_diagnostics["fallback_interval_seconds"] == 60
+            await hass.timers[0]["callback"](None)
+            await hass.timers[1]["callback"](None)
+            coordinator.async_request_refresh.assert_awaited_once()
+        finally:
+            await coordinator.async_stop()
+
+    asyncio.run(scenario())
+
+
 def test_connection_failure_retries_and_stops_cleanly(coordinator_context):
     module, Hass = coordinator_context
 
@@ -859,6 +883,7 @@ def test_unload_cancels_inflight_timer_refresh(coordinator_context):
 
     async def scenario():
         coordinator = module.Mazda6eCoordinator(Hass(), None, None)
+        coordinator._mqtt_ready = True
         entered = asyncio.Event()
 
         async def refresh():

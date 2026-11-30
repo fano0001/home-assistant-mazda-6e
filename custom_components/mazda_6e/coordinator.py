@@ -9,7 +9,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.event import async_track_time_interval
 
-from .const import DOMAIN, UPDATE_INTERVAL, FALLBACK_UPDATE_INTERVAL
+from .const import CONF_FULL_REFRESH_INTERVAL, DOMAIN, UPDATE_INTERVAL, FALLBACK_UPDATE_INTERVAL
 from .models import Mazda6eVehicle
 from .api import MazdaApiError
 from .mqtt import apply_status_patch, MqttStatusUpdates
@@ -28,10 +28,13 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
             name=DOMAIN,
             config_entry=config_entry,
             # Push updates reset the coordinator's built-in polling timer.
-            # Independent timers below guarantee a full refresh every 15 min.
+            # Independent timers below keep full refreshes on their own schedule.
             update_interval=None,
         )
         self.api = mazda6e_api
+        self._full_refresh_interval = self.config_entry.options.get(
+            CONF_FULL_REFRESH_INTERVAL, UPDATE_INTERVAL // 60,
+        ) * 60
         self._function_config: dict[int, set[str]] = {}
         self._last_vehicle_status: dict[int, object] = {}
         self._control_locks: dict[int, asyncio.Lock] = {}
@@ -57,7 +60,7 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
             "connected": self._mqtt_ready,
             "reports_received": self._mqtt_reports_received,
             "seconds_since_report": None if last is None else round(monotonic() - last, 1),
-            "full_refresh_interval_seconds": UPDATE_INTERVAL,
+            "full_refresh_interval_seconds": self._full_refresh_interval,
             "fallback_interval_seconds": FALLBACK_UPDATE_INTERVAL,
             "polling_enabled": not self.config_entry.pref_disable_polling,
             "fallback_active": not self.config_entry.pref_disable_polling and (
@@ -70,7 +73,7 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
         self._mqtt_restart.clear()
         self._unsub_timers = [
             async_track_time_interval(
-                self.hass, self._async_periodic_refresh, timedelta(seconds=UPDATE_INTERVAL),
+                self.hass, self._async_periodic_refresh, timedelta(seconds=self._full_refresh_interval),
             ),
             async_track_time_interval(
                 self.hass, self._async_fallback_refresh, timedelta(seconds=FALLBACK_UPDATE_INTERVAL),
@@ -81,7 +84,8 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
         )
 
     async def _async_periodic_refresh(self, _now) -> None:
-        if not self._stopping and not self.config_entry.pref_disable_polling:
+        if (not self._stopping and not self.config_entry.pref_disable_polling
+                and self._mqtt_ready and not self._full_refresh_failed):
             await self._async_scheduled_refresh()
 
     async def _async_fallback_refresh(self, _now) -> None:

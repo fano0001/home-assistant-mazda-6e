@@ -1,13 +1,20 @@
 import logging
 import uuid
 
-import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, CONF_REGION
 from homeassistant.helpers import aiohttp_client
-from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType, SelectSelector, SelectSelectorConfig
+from homeassistant.helpers.selector import (
+    NumberSelector, NumberSelectorConfig, NumberSelectorMode,
+    TextSelector, TextSelectorConfig, TextSelectorType, SelectSelector, SelectSelectorConfig,
+)
 
-from .const import CONF_CONTROL_PIN, DOMAIN, REGION_EUROPE, REGION_ASIA
+try:
+    from homeassistant.data_entry_flow import probatio as vol
+except ImportError:
+    import voluptuous as vol
+
+from .const import CONF_CONTROL_PIN, CONF_FULL_REFRESH_INTERVAL, DOMAIN, REGION_EUROPE, REGION_ASIA, UPDATE_INTERVAL
 from .api import Mazda6EApi, MazdaLoginError
 from .credential_crypto import encrypt_credential, generate_control_key_pair
 
@@ -59,6 +66,10 @@ def reconfigure_schema(region):
 
 class Mazda6eConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    def async_get_options_flow(config_entry):
+        return Mazda6eOptionsFlow()
 
     def __init__(self):
         self.device_name = None
@@ -259,3 +270,28 @@ class Mazda6eConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_abort(
             reason="reconfigure_successful" if self.reconfigure_entry else "reauth_successful"
         )
+
+
+class Mazda6eOptionsFlow(config_entries.OptionsFlowWithReload):
+    """Configure full vehicle-status reconciliation."""
+
+    async def async_step_init(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            interval = float(user_input[CONF_FULL_REFRESH_INTERVAL])
+            if interval.is_integer():
+                return self.async_create_entry(data={
+                    **self.config_entry.options,
+                    CONF_FULL_REFRESH_INTERVAL: int(interval),
+                })
+            errors["base"] = "interval_whole_minutes"
+
+        schema = vol.Schema({
+            vol.Required(
+                CONF_FULL_REFRESH_INTERVAL,
+                default=self.config_entry.options.get(CONF_FULL_REFRESH_INTERVAL, UPDATE_INTERVAL // 60),
+            ): NumberSelector(NumberSelectorConfig(
+                min=1, max=60, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement="min",
+            )),
+        })
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
