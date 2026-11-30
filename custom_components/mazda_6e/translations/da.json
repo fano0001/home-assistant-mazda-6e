@@ -25,13 +25,17 @@
         "data": {
           "control_pin": "Kontrolkode",
           "email": "E-mail",
-          "full_refresh_interval": "Interval for fuld opdatering",
+          "full_refresh_interval": "Standardinterval for fuld opdatering",
+          "full_refresh_interval_charging": "Interval for fuld opdatering under opladning",
+          "full_refresh_interval_parked": "Interval for fuld opdatering under parkering",
           "password": "Adgangskode",
           "region": "Region"
         },
         "data_description": {
           "control_pin": "Den sekscifrede kode til fjernstyring af bilen via cloud.",
-          "full_refresh_interval": "Minutter mellem fulde cloudopdateringer. Hyppigere opdateringer giver flere forespørgsler til Mazda."
+          "full_refresh_interval": "Minutter mellem fulde cloudopdateringer, når intet andet interval gælder.",
+          "full_refresh_interval_charging": "Gælder under opladning, eller når opladningen er sat på pause.",
+          "full_refresh_interval_parked": "Gælder efter 10 minutters parkering uden opladning."
         },
         "description": "Indtast oplysningerne til din Mazda-konto og kontrolkoden til cloudstyring.",
         "title": "Konfigurer cloudstyring"
@@ -65,10 +69,14 @@
     "step": {
       "init": {
         "data": {
-          "full_refresh_interval": "Interval for fuld opdatering"
+          "full_refresh_interval": "Standardinterval for fuld opdatering",
+          "full_refresh_interval_charging": "Interval for fuld opdatering under opladning",
+          "full_refresh_interval_parked": "Interval for fuld opdatering under parkering"
         },
         "data_description": {
-          "full_refresh_interval": "Minutter mellem fulde cloudopdateringer. Hyppigere opdateringer giver flere forespørgsler til Mazda."
+          "full_refresh_interval": "Minutter mellem fulde cloudopdateringer, når intet andet interval gælder.",
+          "full_refresh_interval_charging": "Gælder under opladning, eller når opladningen er sat på pause.",
+          "full_refresh_interval_parked": "Gælder efter 10 minutters parkering uden opladning."
         }
       }
     }

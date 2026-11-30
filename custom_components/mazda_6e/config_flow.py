@@ -14,7 +14,10 @@ try:
 except ImportError:
     import voluptuous as vol
 
-from .const import CONF_CONTROL_PIN, CONF_FULL_REFRESH_INTERVAL, DOMAIN, REGION_EUROPE, REGION_ASIA, UPDATE_INTERVAL
+from .const import (
+    CONF_CONTROL_PIN, FULL_REFRESH_INTERVAL_KEYS, DOMAIN, REGION_EUROPE, REGION_ASIA,
+    full_refresh_intervals,
+)
 from .api import Mazda6EApi, MazdaLoginError
 from .credential_crypto import encrypt_credential, generate_control_key_pair
 
@@ -45,11 +48,25 @@ STEP3_SCHEMA = vol.Schema({
 })
 
 FULL_REFRESH_INTERVAL_SELECTOR = NumberSelector(NumberSelectorConfig(
-    min=1, max=60, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement="min",
+    min=1, max=1440, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement="min",
 ))
 
 
-def reconfigure_schema(region, full_refresh_interval):
+def interval_fields(intervals):
+    return {
+        vol.Required(key, default=intervals[key]): FULL_REFRESH_INTERVAL_SELECTOR
+        for key in FULL_REFRESH_INTERVAL_KEYS
+    }
+
+
+def parse_intervals(user_input):
+    intervals = {key: float(user_input[key]) for key in FULL_REFRESH_INTERVAL_KEYS}
+    if not all(value.is_integer() for value in intervals.values()):
+        return None
+    return {key: int(value) for key, value in intervals.items()}
+
+
+def reconfigure_schema(region, intervals):
     return vol.Schema({
         vol.Required(CONF_EMAIL): str,
         vol.Required(CONF_PASSWORD): str,
@@ -65,9 +82,7 @@ def reconfigure_schema(region, full_refresh_interval):
         vol.Required(CONF_CONTROL_PIN): TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
-        vol.Required(
-            CONF_FULL_REFRESH_INTERVAL, default=full_refresh_interval,
-        ): FULL_REFRESH_INTERVAL_SELECTOR,
+        **interval_fields(intervals),
     })
 
 
@@ -90,7 +105,7 @@ class Mazda6eConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self.control_private_key = None
         self.control_pin = None
         self.region = None
-        self.full_refresh_interval = None
+        self.full_refresh_intervals = None
 
     # ------------------------------------------------------------------
     # STEP 0: Start reauthentication
@@ -131,25 +146,23 @@ class Mazda6eConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
             self.deviceid = self.reconfigure_entry.data.get("deviceid") or str(uuid.uuid4())
             self.region = self.reconfigure_entry.data.get(CONF_REGION, REGION_EUROPE)
-            self.full_refresh_interval = self.reconfigure_entry.options.get(
-                CONF_FULL_REFRESH_INTERVAL, UPDATE_INTERVAL // 60,
-            )
+            self.full_refresh_intervals = full_refresh_intervals(self.reconfigure_entry.options)
 
         if user_input is None:
             return self.async_show_form(
                 step_id="reconfigure",
-                data_schema=reconfigure_schema(self.region, self.full_refresh_interval)
+                data_schema=reconfigure_schema(self.region, self.full_refresh_intervals)
             )
 
         self.region = user_input[CONF_REGION]
-        interval = float(user_input[CONF_FULL_REFRESH_INTERVAL])
-        if not interval.is_integer():
+        intervals = parse_intervals(user_input)
+        if intervals is None:
             return self.async_show_form(
                 step_id="reconfigure",
-                data_schema=reconfigure_schema(self.region, self.full_refresh_interval),
+                data_schema=reconfigure_schema(self.region, self.full_refresh_intervals),
                 errors={"base": "interval_whole_minutes"},
             )
-        self.full_refresh_interval = int(interval)
+        self.full_refresh_intervals = intervals
         return await self.async_step_user(user_input)
 
     # ------------------------------------------------------------------
@@ -163,7 +176,7 @@ class Mazda6eConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         step_id = "reconfigure" if self.reconfigure_entry else (
             "reauth_confirm" if self.reauth_entry else "user"
         )
-        data_schema = reconfigure_schema(self.region, self.full_refresh_interval) if self.reconfigure_entry else (
+        data_schema = reconfigure_schema(self.region, self.full_refresh_intervals) if self.reconfigure_entry else (
             REAUTH_SCHEMA if self.reauth_entry else STEP1_SCHEMA
         )
         if self.deviceid is None:
@@ -287,7 +300,7 @@ class Mazda6eConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 data=data,
                 options={
                     **entry.options,
-                    CONF_FULL_REFRESH_INTERVAL: self.full_refresh_interval,
+                    **self.full_refresh_intervals,
                 },
             )
         else:
@@ -306,18 +319,13 @@ class Mazda6eOptionsFlow(config_entries.OptionsFlowWithReload):
     async def async_step_init(self, user_input=None):
         errors = {}
         if user_input is not None:
-            interval = float(user_input[CONF_FULL_REFRESH_INTERVAL])
-            if interval.is_integer():
+            intervals = parse_intervals(user_input)
+            if intervals is not None:
                 return self.async_create_entry(data={
                     **self.config_entry.options,
-                    CONF_FULL_REFRESH_INTERVAL: int(interval),
+                    **intervals,
                 })
             errors["base"] = "interval_whole_minutes"
 
-        schema = vol.Schema({
-            vol.Required(
-                CONF_FULL_REFRESH_INTERVAL,
-                default=self.config_entry.options.get(CONF_FULL_REFRESH_INTERVAL, UPDATE_INTERVAL // 60),
-            ): FULL_REFRESH_INTERVAL_SELECTOR,
-        })
+        schema = vol.Schema(interval_fields(full_refresh_intervals(self.config_entry.options)))
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

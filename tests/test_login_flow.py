@@ -45,6 +45,13 @@ def module(monkeypatch):
     modules["login_test.const"].DOMAIN = "mazda_6e"
     modules["login_test.const"].CONF_CONTROL_PIN = "control_pin"
     modules["login_test.const"].CONF_FULL_REFRESH_INTERVAL = "full_refresh_interval"
+    modules["login_test.const"].FULL_REFRESH_INTERVAL_KEYS = (
+        "full_refresh_interval", "full_refresh_interval_charging", "full_refresh_interval_parked",
+    )
+    modules["login_test.const"].full_refresh_intervals = lambda options: {
+        key: options.get(key, options.get("full_refresh_interval", 15))
+        for key in modules["login_test.const"].FULL_REFRESH_INTERVAL_KEYS
+    }
     modules["login_test.const"].UPDATE_INTERVAL = 900
     modules["login_test.const"].REGION_EUROPE = "europe"
     modules["login_test.const"].REGION_ASIA = "asia"
@@ -117,18 +124,31 @@ def test_refresh_interval_options_validate_and_preserve_existing_options(module)
         flow.config_entry = SimpleNamespace(options={"other_option": "keep"})
         form = await flow.async_step_init()
         schema = form["data_schema"]
-        assert schema({}) == {"full_refresh_interval": 15.0}
-        for value in (1, 60):
-            user_input = schema({"full_refresh_interval": value})
+        assert schema({}) == {
+            "full_refresh_interval": 15.0, "full_refresh_interval_charging": 15.0,
+            "full_refresh_interval_parked": 15.0,
+        }
+        for value in (1, 1440):
+            user_input = schema({key: value for key in mod.FULL_REFRESH_INTERVAL_KEYS})
             result = await flow.async_step_init(user_input)
-            assert result["data"] == {"full_refresh_interval": value, "other_option": "keep"}
-        for value in (0, 61):
+            assert result["data"] == {**{key: value for key in mod.FULL_REFRESH_INTERVAL_KEYS}, "other_option": "keep"}
+        for value in (0, 1441):
             with pytest.raises(vol.Invalid):
                 schema({"full_refresh_interval": value})
-        result = await flow.async_step_init(schema({"full_refresh_interval": 1.5}))
-        assert result["errors"] == {"base": "interval_whole_minutes"}
+        for key in mod.FULL_REFRESH_INTERVAL_KEYS:
+            result = await flow.async_step_init(schema({key: 1.5}))
+            assert result["errors"] == {"base": "interval_whole_minutes"}
         flow.config_entry.options["full_refresh_interval"] = 5
-        assert (await flow.async_step_init())["data_schema"]({}) == {"full_refresh_interval": 5.0}
+        schema = (await flow.async_step_init())["data_schema"]
+        assert schema({}) == {
+            key: 5.0 for key in mod.FULL_REFRESH_INTERVAL_KEYS
+        }
+        intervals = {
+            "full_refresh_interval": 1, "full_refresh_interval_charging": 10,
+            "full_refresh_interval_parked": 1440,
+        }
+        result = await flow.async_step_init(schema(intervals))
+        assert result["data"] == {**intervals, "other_option": "keep"}
 
     asyncio.run(run())
 
@@ -176,7 +196,7 @@ def test_reconfigure_adds_control_pin_and_key(module):
         assert data["control_private_key"]
         assert data["deviceid"] == "existing-device"
         assert flow.hass.config_entries.async_update_entry.call_args.kwargs["options"] == {
-            "full_refresh_interval": 15,
+            key: 15 for key in mod.FULL_REFRESH_INTERVAL_KEYS
         }
     asyncio.run(run())
 
@@ -200,10 +220,10 @@ def test_reconfigure_retains_and_updates_region_and_interval_after_verification(
         }
         defaults = schema(credentials)
         assert defaults["region"] == "asia"
-        assert defaults["full_refresh_interval"] == 5
+        assert all(defaults[key] == 5 for key in mod.FULL_REFRESH_INTERVAL_KEYS)
         with pytest.raises(vol.Invalid):
             schema({})
-        for value in (0, 61):
+        for value in (0, 1441):
             with pytest.raises(vol.Invalid):
                 schema({**credentials, "full_refresh_interval": value})
         invalid = await flow.async_step_reconfigure(schema({
@@ -217,6 +237,7 @@ def test_reconfigure_retains_and_updates_region_and_interval_after_verification(
 
         result = await flow.async_step_reconfigure(schema({
             **credentials, "region": "europe", "full_refresh_interval": 1,
+            "full_refresh_interval_charging": 10, "full_refresh_interval_parked": 30,
         }))
         assert result["step_id"] == "verify"
         flow.hass.config_entries.async_update_entry.assert_not_called()
@@ -228,7 +249,10 @@ def test_reconfigure_retains_and_updates_region_and_interval_after_verification(
         assert result["reason"] == "reconfigure_successful"
         update = flow.hass.config_entries.async_update_entry.call_args.kwargs
         assert update["data"]["region"] == "europe"
-        assert update["options"] == {"full_refresh_interval": 1, "other_option": "keep"}
+        assert update["options"] == {
+            "full_refresh_interval": 1, "full_refresh_interval_charging": 10,
+            "full_refresh_interval_parked": 30, "other_option": "keep",
+        }
         assert "email" not in update["data"] and "password" not in update["data"]
 
     asyncio.run(run())

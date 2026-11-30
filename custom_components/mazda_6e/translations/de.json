@@ -25,13 +25,17 @@
         "data": {
           "control_pin": "Steuercode",
           "email": "Email",
-          "full_refresh_interval": "Intervall für vollständige Aktualisierung",
+          "full_refresh_interval": "Standardintervall für vollständige Aktualisierung",
+          "full_refresh_interval_charging": "Aktualisierungsintervall beim Laden",
+          "full_refresh_interval_parked": "Aktualisierungsintervall beim Parken",
           "password": "Passwort",
           "region": "Region"
         },
         "data_description": {
           "control_pin": "Der sechsstellige Code für die Fahrzeugsteuerung über die Cloud.",
-          "full_refresh_interval": "Minuten zwischen vollständigen Cloud-Aktualisierungen. Häufigere Aktualisierungen erhöhen die Anzahl der Anfragen an Mazda."
+          "full_refresh_interval": "Minuten zwischen vollständigen Cloud-Aktualisierungen, wenn kein anderes Intervall gilt.",
+          "full_refresh_interval_charging": "Gilt beim Laden oder wenn der Ladevorgang pausiert.",
+          "full_refresh_interval_parked": "Gilt nach 10 Minuten Parken ohne Ladevorgang."
         },
         "description": "Gib deine Mazda-Zugangsdaten und den Kontroll-Passcode ein.",
         "title": "Cloud-Steuerung konfigurieren"
@@ -65,10 +69,14 @@
     "step": {
       "init": {
         "data": {
-          "full_refresh_interval": "Intervall für vollständige Aktualisierung"
+          "full_refresh_interval": "Standardintervall für vollständige Aktualisierung",
+          "full_refresh_interval_charging": "Aktualisierungsintervall beim Laden",
+          "full_refresh_interval_parked": "Aktualisierungsintervall beim Parken"
         },
         "data_description": {
-          "full_refresh_interval": "Minuten zwischen vollständigen Cloud-Aktualisierungen. Häufigere Aktualisierungen erhöhen die Anzahl der Anfragen an Mazda."
+          "full_refresh_interval": "Minuten zwischen vollständigen Cloud-Aktualisierungen, wenn kein anderes Intervall gilt.",
+          "full_refresh_interval_charging": "Gilt beim Laden oder wenn der Ladevorgang pausiert.",
+          "full_refresh_interval_parked": "Gilt nach 10 Minuten Parken ohne Ladevorgang."
         }
       }
     }
