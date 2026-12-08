@@ -79,6 +79,9 @@
       "defrost": {
         "name": "Defrost"
       },
+      "rear_window_heater": {
+        "name": "Rear window heater"
+      },
       "driver_lock": {
         "name": "Driver door lock"
       },

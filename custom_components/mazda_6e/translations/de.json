@@ -79,6 +79,9 @@
       "defrost": {
         "name": "Enteisen"
       },
+      "rear_window_heater": {
+        "name": "Heckscheibenheizung"
+      },
       "driver_lock": {
         "name": "Verriegelung Fahrerseite"
       },

@@ -720,6 +720,7 @@ def normalize_status(values: Mapping[str, Any]) -> dict[str, Any]:
             "remoteTemp": target * 10 if target is not None else None,
             "acStatus": _number(values.get("airStatus")),
             "defrostStatus": defrost,
+            "rearDefrostStatus": _enum(values.get("rearDefrosterSwitch"), {0: 0, 1: 1}),
             "insideHumidity": int(humidity) if humidity is not None else None,
             "insidePm25": _number(values.get("pm25")),
         },

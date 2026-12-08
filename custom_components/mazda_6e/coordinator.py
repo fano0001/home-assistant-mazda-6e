@@ -264,7 +264,14 @@ class Mazda6eCoordinator(DataUpdateCoordinator):
                     for patch in self._full_refresh_updates.get(vehicle_id, []):
                         current = apply_status_patch(current, patch)
                     updates = self._mqtt_status_updates.get(vehicle_id)
-                    entry["status"] = updates.reconcile(snapshot, current=current) if updates else current
+                    status = updates.reconcile(snapshot, current=current) if updates else current
+                    # HTTPS snapshots omit rear defrost, which is reported over MQTT.
+                    previous = (self.data or {}).get(vehicle_id, {}).get("status") or {}
+                    rear_defrost = (previous.get("hvac") or {}).get("rearDefrostStatus")
+                    hvac = status.get("hvac") or {}
+                    if rear_defrost is not None and hvac.get("rearDefrostStatus") is None:
+                        status = {**status, "hvac": {**hvac, "rearDefrostStatus": rear_defrost}}
+                    entry["status"] = status
                 self._mqtt_status_updates = {
                     vehicle_id: updates for vehicle_id, updates in self._mqtt_status_updates.items()
                     if vehicle_id in data
