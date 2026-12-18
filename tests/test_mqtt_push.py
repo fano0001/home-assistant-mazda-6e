@@ -1017,6 +1017,8 @@ def test_charging_session_partial_reports(modules):
         ({"batteryChargeStatus": 1, "chargeStatus": 3,
           "chargeCurrentVal": 44}, {"chargeStatus": 6, "chargeConStatus": 1, "chargeCurrent": 44}),
         ({"acChargeGunConnectionState": 0}, {"chargeStatus": 6, "chargeConStatus": 1, "chargeCurrent": 44}),
+        ({"batteryChargeStatus": 2, "chargeStatus": 1, "chargeCurrentVal": 0},
+         {"chargeStatus": 4, "chargeConStatus": 1, "chargeCurrent": 0}),
         ({"batteryChargeStatus": 0, "chargeStatus": 1, "chargeCurrentVal": 0,
           "acChargeGunConnectionState": 0, "dcDhargeGunConnectionState": 0},
          {"chargeStatus": 0, "chargeConStatus": 0, "chargeCurrent": 0, "dcChargeGunConnectStatus": 0}),
