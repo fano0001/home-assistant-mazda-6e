@@ -79,6 +79,9 @@
       "defrost": {
         "name": "Afrimning"
       },
+      "rear_window_heater": {
+        "name": "Bagrudevarme"
+      },
       "driver_lock": {
         "name": "Førerdørslås"
       },

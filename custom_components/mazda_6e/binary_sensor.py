@@ -124,6 +124,14 @@ SENSOR_TYPES: tuple[Mazda6eBinarySensorDescription, ...] = (
         value_fn=lambda data: bool(data["status"]["hvac"]["defrostStatus"]),
     ),
     Mazda6eBinarySensorDescription(
+        key="rear_window_heater",
+        translation_key="rear_window_heater",
+        icon="mdi:car-defrost-rear",
+        value_fn=lambda data: {0: False, 1: True}.get(
+            ((data.get("status") or {}).get("hvac") or {}).get("rearDefrostStatus"),
+        ),
+    ),
+    Mazda6eBinarySensorDescription(
         key="steering_wheel_heater",
         translation_key="steering_wheel_heater",
         icon="mdi:steering",
